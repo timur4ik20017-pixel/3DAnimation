@@ -1,0 +1,1308 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Симулятор баллистической ракеты</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Three.js r128 + GLTFLoader + OrbitControls -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+      background-color: #090d16;
+      color: #e2e8f0;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Кастомный скроллбар для панели управления */
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.5);
+      border-radius: 9999px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.5);
+      border-radius: 9999px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb:hover {
+      background: rgba(148, 163, 184, 0.8);
+    }
+
+    /* Стильные ползунки */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 6px;
+      border-radius: 9999px;
+      background: #1e293b;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #38bdf8;
+      cursor: pointer;
+      border: 2px solid #0f172a;
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.65);
+      transition: transform 0.12s ease, background-color 0.12s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+      background: #7dd3fc;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 select-none">
+  <!-- Главный контейнер -->
+  <div class="relative w-screen h-screen overflow-hidden flex flex-col lg:flex-row">
+
+    <!-- 3D Сцена -->
+    <div id="scene-container" class="relative flex-1 w-full h-full min-h-[360px]">
+      <canvas id="sim-canvas"></canvas>
+
+      <!-- Верхняя панель статуса и управления воспроизведением -->
+      <div class="absolute top-3 left-3 right-3 lg:right-auto flex flex-wrap items-center gap-2 z-20 pointer-events-none">
+        <div class="pointer-events-auto flex items-center gap-1.5 bg-slate-900/85 backdrop-blur-md border border-slate-700/70 p-1.5 rounded-2xl shadow-xl">
+          <button id="btn-play-pause" class="px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-95 text-slate-950 font-semibold text-xs sm:text-sm transition flex items-center gap-1.5 shadow-md shadow-sky-500/20">
+            <span id="play-icon">▶</span>
+            <span id="play-label">Пуск</span>
+          </button>
+
+          <button id="btn-reset" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 font-medium text-xs sm:text-sm border border-slate-700 transition">
+            ↺ Сброс
+          </button>
+
+          <div class="h-6 w-px bg-slate-700/80 mx-0.5"></div>
+
+          <button id="btn-cam-overview" class="px-3 py-2 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-400/50 font-medium text-xs sm:text-sm transition">
+            🌐 Обзор
+          </button>
+
+          <button id="btn-cam-follow" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-medium text-xs sm:text-sm transition">
+            🎯 Слежение
+          </button>
+        </div>
+
+        <!-- Быстрый выбор скорости воспроизведения -->
+        <div class="pointer-events-auto flex items-center gap-1 bg-slate-900/85 backdrop-blur-md border border-slate-700/70 p-1.5 rounded-2xl shadow-xl text-xs">
+          <span class="px-2 text-slate-400 font-medium">Скорость:</span>
+          <button data-speed="1" class="speed-btn px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition">1x</button>
+          <button data-speed="5" class="speed-btn px-2.5 py-1.5 rounded-lg bg-sky-500/25 text-sky-300 border border-sky-400/40 font-semibold transition">5x</button>
+          <button data-speed="15" class="speed-btn px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition">15x</button>
+          <button data-speed="30" class="speed-btn px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition">30x</button>
+        </div>
+
+        <!-- Кнопка открытия/скрытия настроек на мобильных экранах -->
+        <button id="btn-toggle-panel" class="pointer-events-auto lg:hidden ml-auto px-3.5 py-2 rounded-2xl bg-slate-900/90 border border-slate-700 text-xs font-semibold text-sky-300 shadow-lg">
+          ⚙ Параметры
+        </button>
+      </div>
+
+      <!-- Живая телеметрия (снизу слева) -->
+      <div class="absolute bottom-3 left-3 right-3 sm:right-auto sm:w-[440px] bg-slate-900/85 backdrop-blur-md border border-slate-700/70 rounded-2xl p-3.5 shadow-2xl z-20">
+        <div class="flex items-center justify-between mb-2">
+          <div class="flex items-center gap-2">
+            <span id="status-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span class="text-xs font-bold uppercase tracking-wider text-slate-300">Телеметрия полёта</span>
+          </div>
+          <span id="phase-badge" class="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-slate-800 text-sky-300 border border-slate-700">
+            Готов к пуску
+          </span>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 text-xs">
+          <div class="bg-slate-950/70 border border-slate-800/90 rounded-xl p-2">
+            <div class="text-[10px] text-slate-400">Дальность (X)</div>
+            <div id="tel-dist" class="text-sm font-bold text-white tabular-nums mt-0.5">0.00 км</div>
+          </div>
+
+          <div class="bg-slate-950/70 border border-slate-800/90 rounded-xl p-2">
+            <div class="text-[10px] text-slate-400">Высота (Y)</div>
+            <div id="tel-alt" class="text-sm font-bold text-sky-300 tabular-nums mt-0.5">0.00 км</div>
+          </div>
+
+          <div class="bg-slate-950/70 border border-slate-800/90 rounded-xl p-2">
+            <div class="text-[10px] text-slate-400">Скорость |V|</div>
+            <div id="tel-speed" class="text-sm font-bold text-amber-300 tabular-nums mt-0.5">0 м/с</div>
+          </div>
+
+          <div class="bg-slate-950/70 border border-slate-800/90 rounded-xl p-2">
+            <div class="text-[10px] text-slate-400">Масса ракеты</div>
+            <div id="tel-mass" class="text-sm font-bold text-emerald-300 tabular-nums mt-0.5">13.00 т</div>
+          </div>
+
+          <div class="bg-slate-950/70 border border-slate-800/90 rounded-xl p-2">
+            <div class="text-[10px] text-slate-400">Время полёта</div>
+            <div id="tel-time" class="text-sm font-bold text-purple-300 tabular-nums mt-0.5">0.0 с</div>
+          </div>
+
+          <div class="bg-slate-950/70 border border-slate-800/90 rounded-xl p-2">
+            <div class="text-[10px] text-slate-400">Плотность ρ</div>
+            <div id="tel-rho" class="text-sm font-bold text-slate-200 tabular-nums mt-0.5">1.225 кг/м³</div>
+          </div>
+        </div>
+
+        <!-- Силы: сопротивление и гравитация -->
+        <div class="mt-2 pt-2 border-t border-slate-800/80 grid grid-cols-2 gap-2 text-[11px]">
+          <div class="flex items-center justify-between bg-slate-950/50 px-2.5 py-1.5 rounded-lg border border-slate-800/70">
+            <span class="text-slate-400">Сопротивление F<sub>с</sub>:</span>
+            <span id="tel-drag" class="font-semibold text-rose-300 tabular-nums">0.0 кН</span>
+          </div>
+          <div class="flex items-center justify-between bg-slate-950/50 px-2.5 py-1.5 rounded-lg border border-slate-800/70">
+            <span class="text-slate-400">Гравитация F<sub>g</sub>:</span>
+            <span id="tel-grav" class="font-semibold text-indigo-300 tabular-nums">127.5 кН</span>
+          </div>
+        </div>
+
+        <!-- Прогресс-бар траектории -->
+        <div class="mt-2.5">
+          <div class="flex justify-between text-[10px] text-slate-400 mb-1">
+            <span>Пункт A (Старт)</span>
+            <span id="tel-summary" class="text-slate-300 font-medium">Расчётная дальность: ~300.0 км</span>
+            <span>Пункт B (Цель)</span>
+          </div>
+          <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+            <div id="progress-bar" class="h-full bg-gradient-to-r from-sky-400 via-cyan-300 to-emerald-400 w-0 transition-all duration-75"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Уведомления / сообщения вместо alert() -->
+      <div id="toast-box" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 border border-sky-500/50 text-slate-100 px-4 py-2.5 rounded-2xl shadow-2xl text-xs sm:text-sm font-medium max-w-md text-center"></div>
+    </div>
+
+    <!-- Боковая панель параметров (справа) -->
+    <aside id="controls-panel" class="w-full lg:w-[390px] xl:w-[420px] h-[55vh] lg:h-full bg-slate-900/95 backdrop-blur-xl border-t lg:border-t-0 lg:border-l border-slate-800 flex flex-col z-30">
+      <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h1 class="text-base font-bold text-white tracking-tight">Параметры ракеты и полёта</h1>
+          <p class="text-[11px] text-slate-400">Настройка геометрии, массы, тяги и атмосферы</p>
+        </div>
+        <button id="btn-auto-tune" class="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 text-xs font-semibold transition" title="Подобрать тягу под целевую дальность">
+          ⚡ Под цель B
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto custom-scroll p-4 space-y-5">
+
+        <!-- Блок 3D модели и загрузки .glb/.gltf -->
+        <section class="bg-slate-950/60 border border-slate-800/90 rounded-2xl p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-sky-400">3D Модель ракеты</h2>
+            <span id="model-source-badge" class="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+              Процедурная модель
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="flex-1 cursor-pointer px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 text-center transition">
+              📁 Загрузить .GLB / .GLTF
+              <input id="model-file-input" type="file" accept=".glb,.gltf" class="hidden" />
+            </label>
+            <button id="btn-restore-procedural" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-300 transition">
+              Базовая модель
+            </button>
+          </div>
+          <p id="model-filename" class="text-[11px] text-slate-400 truncate">Используется встроенная 3D-модель с корпусом, конусом и стабилизаторами.</p>
+        </section>
+
+        <!-- Геометрия ракеты -->
+        <section class="space-y-3">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Геометрия ракеты</h2>
+
+          <!-- Длина -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="inp-length" class="text-slate-300">Длина (высота) корпуса</label>
+              <span id="val-length" class="font-semibold text-sky-300 tabular-nums">14.0 м</span>
+            </div>
+            <input id="inp-length" type="range" min="8" max="24" step="0.2" value="14.0" class="w-full" />
+          </div>
+
+          <!-- Диаметр -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="inp-diameter" class="text-slate-300">Диаметр корпуса (макс.)</label>
+              <span id="val-diameter" class="font-semibold text-sky-300 tabular-nums">1.65 м</span>
+            </div>
+            <input id="inp-diameter" type="range" min="0.8" max="3.0" step="0.05" value="1.65" class="w-full" />
+          </div>
+
+          <!-- Размах стабилизаторов -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="inp-fin-span" class="text-slate-300">Размах стабилизаторов</label>
+              <span id="val-fin-span" class="font-semibold text-sky-300 tabular-nums">3.50 м</span>
+            </div>
+            <input id="inp-fin-span" type="range" min="1.5" max="6.0" step="0.1" value="3.50" class="w-full" />
+          </div>
+        </section>
+
+        <!-- Масса и двигатель -->
+        <section class="space-y-3 pt-2 border-t border-slate-800/80">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Масса и двигатель</h2>
+
+          <!-- Стартовая масса -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="inp-mass0" class="text-slate-300">Стартовая масса (заправленная)</label>
+              <span id="val-mass0" class="font-semibold text-emerald-300 tabular-nums">13.00 т</span>
+            </div>
+            <input id="inp-mass0" type="range" min="10.0" max="16.0" step="0.1" value="13.0" class="w-full" />
+          </div>
+
+          <!-- Сухая масса -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="inp-mass-dry" class="text-slate-300">Сухая масса (после выгорания)</label>
+              <span id="val-mass-dry" class="font-semibold text-emerald-300 tabular-nums">2.80 т</span>
+            </div>
+            <input id="inp-mass-dry" type="range" min="1.2" max="7.0" step="0.1" value="2.8" class="w-full" />
+          </div>
+
+          <!-- Время работы двигателя -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="inp-burn-time" class="text-slate-300">Время работы двигателя</label>
+              <span id="val-burn-time" class="font-semibold text-amber-300 tabular-nums">42.0 с</span>
+            </div>
+            <input id="inp-burn-time" type="range" min="10" max="90" step="1" value="42" class="w-full" />
+          </div>
+
+          <!-- Тяга двигателя -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="inp-thrust" class="text-slate-300">Средняя тяга двигателя</label>
+              <span id="val-thrust" class="font-semibold text-amber-300 tabular-nums">395 кН</span>
+            </div>
+            <input id="inp-thrust" type="range" min="150" max="850" step="5" value="395" class="w-full" />
+          </div>
+        </section>
+
+        <!-- Баллистика, цель и атмосфера -->
+        <section class="space-y-3 pt-2 border-t border-slate-800/80">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Баллистика и атмосфера</h2>
+
+          <!-- Целевая дистанция A -> B -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="inp-target-dist" class="text-slate-300">Дистанция до цели B (ориентир)</label>
+              <span id="val-target-dist" class="font-semibold text-cyan-300 tabular-nums">300 км</span>
+            </div>
+            <input id="inp-target-dist" type="range" min="250" max="350" step="1" value="300" class="w-full" />
+          </div>
+
+          <!-- Угол тангажа / запуска -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="inp-pitch" class="text-slate-300">Угол наклона траектории (тангаж)</label>
+              <span id="val-pitch" class="font-semibold text-sky-300 tabular-nums">46.0°</span>
+            </div>
+            <input id="inp-pitch" type="range" min="25" max="75" step="0.5" value="46.0" class="w-full" />
+          </div>
+
+          <!-- Коэффициент сопротивления Cd -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="inp-cd" class="text-slate-300">Коэффициент сопротивления C<sub>d</sub></label>
+              <span id="val-cd" class="font-semibold text-rose-300 tabular-nums">0.28</span>
+            </div>
+            <input id="inp-cd" type="range" min="0.05" max="0.90" step="0.01" value="0.28" class="w-full" />
+          </div>
+
+          <!-- Ослабление плотности воздуха с высотой (шкала высот H) -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="inp-scale-h" class="text-slate-300">Шкала высот плотности воздуха (H)</label>
+              <span id="val-scale-h" class="font-semibold text-indigo-300 tabular-nums">8.5 км</span>
+            </div>
+            <input id="inp-scale-h" type="range" min="4.0" max="15.0" step="0.2" value="8.5" class="w-full" />
+          </div>
+        </section>
+
+        <!-- Сводка расчётной траектории -->
+        <section class="bg-slate-950/70 border border-slate-800 rounded-2xl p-3 text-xs space-y-1.5">
+          <div class="font-semibold text-slate-200">Прогноз текущей траектории:</div>
+          <div class="flex justify-between text-slate-400">
+            <span>Расчётная дальность:</span>
+            <span id="pred-range" class="font-semibold text-white tabular-nums">—</span>
+          </div>
+          <div class="flex justify-between text-slate-400">
+            <span>Апогей (макс. высота):</span>
+            <span id="pred-apogee" class="font-semibold text-sky-300 tabular-nums">—</span>
+          </div>
+          <div class="flex justify-between text-slate-400">
+            <span>Полное время полёта:</span>
+            <span id="pred-time" class="font-semibold text-purple-300 tabular-nums">—</span>
+          </div>
+        </section>
+
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    (function () {
+      // =========================================================================
+      // 1. СОСТОЯНИЕ ПАРАМЕТРОВ И СИМУЛЯЦИИ
+      // =========================================================================
+      const state = {
+        length: 14.0,          // м
+        diameter: 1.65,        // м
+        finSpan: 3.50,         // м
+        mass0: 13000,          // кг (13.0 т)
+        massDry: 2800,         // кг (2.8 т)
+        burnTime: 42.0,        // с
+        thrust: 395000,        // Н (395 кН)
+        targetDistKm: 300,     // км (ориентир пункта B)
+        pitchDeg: 46.0,        // град
+        cd: 0.28,              // безразмерный
+        scaleHeight: 8500,     // м (8.5 км)
+
+        // Состояние воспроизведения
+        isPlaying: false,
+        simTime: 0,
+        playbackSpeed: 5,
+        cameraMode: 'overview', // 'overview' | 'follow'
+        customModelLoaded: false
+      };
+
+      const G0 = 9.80665;
+      const RHO0 = 1.225;
+
+      // Массив расчётных точек траектории
+      let trajectoryPoints = [];
+      let totalFlightTime = 0;
+      let maxRangeMeters = 0;
+      let maxAltitudeMeters = 0;
+
+      // =========================================================================
+      // 2. ФИЗИЧЕСКАЯ МОДЕЛЬ БАЛЛИСТИЧЕСКОЙ ТРАЕКТОРИИ
+      // =========================================================================
+      function getAirDensity(altitudeM) {
+        if (altitudeM <= 0) return RHO0;
+        return RHO0 * Math.exp(-altitudeM / state.scaleHeight);
+      }
+
+      function computeStepDynamics(t, x, y, vx, vy, params) {
+        const mdot = params.burnTime > 0 ? Math.max(0, (params.mass0 - params.massDry) / params.burnTime) : 0;
+        const mass = Math.max(params.massDry, params.mass0 - mdot * Math.min(t, params.burnTime));
+        const area = Math.PI * Math.pow(params.diameter / 2, 2);
+        const rho = getAirDensity(y);
+
+        const speed = Math.hypot(vx, vy);
+        const dragForce = 0.5 * rho * params.cd * area * speed * speed;
+
+        let axDrag = 0;
+        let ayDrag = 0;
+        if (speed > 1e-5) {
+          axDrag = -(dragForce * (vx / speed)) / mass;
+          ayDrag = -(dragForce * (vy / speed)) / mass;
+        }
+
+        let axThrust = 0;
+        let ayThrust = 0;
+        let activeBurn = false;
+        let thrustAngleRad = 0;
+
+        if (t < params.burnTime && mass > params.massDry * 0.99) {
+          activeBurn = true;
+          // Плавный поворот от почти вертикального старта (87°) к заданному углу тангажа
+          const prog = t / params.burnTime;
+          const startDeg = 87.0;
+          const currentDeg = startDeg * (1 - prog) + params.pitchDeg * prog;
+          thrustAngleRad = THREE.MathUtils.degToRad(currentDeg);
+          axThrust = (params.thrust * Math.cos(thrustAngleRad)) / mass;
+          ayThrust = (params.thrust * Math.sin(thrustAngleRad)) / mass;
+        }
+
+        const gravForce = mass * G0;
+        const ax = axThrust + axDrag;
+        const ay = ayThrust + ayDrag - G0;
+
+        // Ориентация носа ракеты: на активном участке по вектору тяги, далее по вектору скорости
+        let noseAngleRad = thrustAngleRad;
+        if (!activeBurn && speed > 1.0) {
+          noseAngleRad = Math.atan2(vy, vx);
+        }
+
+        return {
+          mass,
+          rho,
+          speed,
+          dragForce,
+          gravForce,
+          ax,
+          ay,
+          activeBurn,
+          noseAngleRad
+        };
+      }
+
+      function simulateTrajectory(params = state, dt = 0.25, maxTime = 1800) {
+        let t = 0;
+        let x = 0;
+        let y = 0;
+        let vx = 0;
+        let vy = 0;
+
+        const initDyn = computeStepDynamics(0, 0, 0, 0, 0, params);
+        const pts = [{
+          t: 0,
+          x: 0,
+          y: 0,
+          vx: 0,
+          vy: 0,
+          speed: 0,
+          mass: initDyn.mass,
+          rho: initDyn.rho,
+          dragForce: 0,
+          gravForce: initDyn.gravForce,
+          activeBurn: params.burnTime > 0,
+          noseAngleRad: initDyn.noseAngleRad
+        }];
+
+        let peakY = 0;
+
+        while (t < maxTime) {
+          const prevX = x;
+          const prevY = y;
+          const prevVx = vx;
+          const prevVy = vy;
+          const prevT = t;
+
+          const dyn = computeStepDynamics(t, x, y, vx, vy, params);
+          vx += dyn.ax * dt;
+          vy += dyn.ay * dt;
+          x += vx * dt;
+          y += vy * dt;
+          t += dt;
+
+          if (y > peakY) peakY = y;
+
+          if (y < 0 && t > 1.0) {
+            // Интерполяция точки касания земли y = 0
+            const frac = prevY / (prevY - y || 1e-6);
+            const hitX = prevX + frac * (x - prevX);
+            const hitVx = prevVx + frac * (vx - prevVx);
+            const hitVy = prevVy + frac * (vy - prevVy);
+            const hitT = prevT + frac * dt;
+            const endDyn = computeStepDynamics(hitT, hitX, 0, hitVx, hitVy, params);
+
+            pts.push({
+              t: hitT,
+              x: hitX,
+              y: 0,
+              vx: hitVx,
+              vy: hitVy,
+              speed: Math.hypot(hitVx, hitVy),
+              mass: endDyn.mass,
+              rho: endDyn.rho,
+              dragForce: endDyn.dragForce,
+              gravForce: endDyn.gravForce,
+              activeBurn: false,
+              noseAngleRad: Math.atan2(hitVy, hitVx)
+            });
+            t = hitT;
+            break;
+          }
+
+          const nextDyn = computeStepDynamics(t, x, y, vx, vy, params);
+          pts.push({
+            t,
+            x,
+            y,
+            vx,
+            vy,
+            speed: Math.hypot(vx, vy),
+            mass: nextDyn.mass,
+            rho: nextDyn.rho,
+            dragForce: nextDyn.dragForce,
+            gravForce: nextDyn.gravForce,
+            activeBurn: nextDyn.activeBurn,
+            noseAngleRad: nextDyn.noseAngleRad
+          });
+        }
+
+        const finalPt = pts[pts.length - 1];
+        return {
+          points: pts,
+          totalTime: finalPt.t,
+          rangeMeters: finalPt.x,
+          apogeeMeters: peakY
+        };
+      }
+
+      // Подбор тяги двигателя бинарным поиском под целевую дистанцию
+      function autoTuneThrustToTarget() {
+        const targetMeters = state.targetDistKm * 1000;
+        let low = 120000;
+        let high = 1200000;
+        let bestThrust = state.thrust;
+        let bestDiff = Infinity;
+
+        const testParams = { ...state };
+        for (let i = 0; i < 24; i++) {
+          const mid = 0.5 * (low + high);
+          testParams.thrust = mid;
+          const res = simulateTrajectory(testParams, 0.4, 1800);
+          const diff = Math.abs(res.rangeMeters - targetMeters);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestThrust = mid;
+          }
+          if (res.rangeMeters < targetMeters) {
+            low = mid;
+          } else {
+            high = mid;
+          }
+        }
+
+        // Округляем до 5 кН и обновляем слайдер
+        bestThrust = Math.round(bestThrust / 5000) * 5000;
+        bestThrust = Math.min(850000, Math.max(150000, bestThrust));
+        state.thrust = bestThrust;
+        const thrustInput = document.getElementById('inp-thrust');
+        if (thrustInput) thrustInput.value = String(Math.round(bestThrust / 1000));
+
+        recalculateAndUpdateScene(true);
+        showToast(`Тяга скорректирована до ${Math.round(bestThrust / 1000)} кН (цель ~${state.targetDistKm} км)`);
+      }
+
+      // =========================================================================
+      // 3. ИНИЦИАЛИЗАЦИЯ THREE.JS СЦЕНЫ
+      // =========================================================================
+      const container = document.getElementById('scene-container');
+      const canvas = document.getElementById('sim-canvas');
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x070b14);
+      scene.fog = new THREE.FogExp2(0x070b14, 0.00055);
+
+      const camera = new THREE.PerspectiveCamera(
+        50,
+        Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
+        0.5,
+        2500
+      );
+      camera.position.set(60, 45, 130);
+
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(container.clientWidth, container.clientHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+      const controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.06;
+      controls.maxPolarAngle = Math.PI * 0.495;
+      controls.target.set(60, 12, 0);
+
+      // Освещение
+      const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.95);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight(0xffffff, 1.35);
+      dirLight.position.set(120, 180, 90);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.width = 2048;
+      dirLight.shadow.mapSize.height = 2048;
+      scene.add(dirLight);
+
+      const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
+      rimLight.position.set(-100, 60, -80);
+      scene.add(rimLight);
+
+      // Звёздный фон на больших высотах
+      const starsGeo = new THREE.BufferGeometry();
+      const starPositions = [];
+      for (let i = 0; i < 900; i++) {
+        const sx = (Math.random() - 0.5) * 1600;
+        const sy = Math.random() * 650 + 30;
+        const sz = (Math.random() - 0.5) * 1600;
+        starPositions.push(sx, sy, sz);
+      }
+      starsGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPositions, 3));
+      const starsMat = new THREE.PointsMaterial({ color: 0xcbd5e1, size: 1.5, transparent: true, opacity: 0.65 });
+      const stars = new THREE.Points(starsGeo, starsMat);
+      scene.add(stars);
+
+      // --- Масштабирование мировых координат сцены ---
+      // Чтобы дистанции ~300 км и апогеи ~80–150 км красиво и читаемо смотрелись в 3D без clipping/плавающей точки:
+      // 1 единица сцены X = 1 км (1000 м), 1 единица сцены Y = 1 км (1000 м).
+      // А модель ракеты имеет визуальный масштаб, пропорциональный введённым габаритам (длина/диаметр/размах).
+      const WORLD_SCALE_X = 1 / 1000; // 1 unit = 1 км
+      const WORLD_SCALE_Y = 1 / 1000; // 1 unit = 1 км
+
+      // Земля / рельеф
+      const worldGroup = new THREE.Group();
+      scene.add(worldGroup);
+
+      const groundGeo = new THREE.PlaneGeometry(1400, 900, 80, 50);
+      groundGeo.rotateX(-Math.PI / 2);
+      const posAttr = groundGeo.attributes.position;
+      for (let i = 0; i < posAttr.count; i++) {
+        const gx = posAttr.getX(i);
+        const gz = posAttr.getZ(i);
+        // Лёгкий естественный рельеф вдали от стартовой и целевой площадок
+        const distA = Math.hypot(gx - 0, gz - 0);
+        const distB = Math.hypot(gx - state.targetDistKm, gz - 0);
+        const flatten = Math.min(1, Math.min(distA, distB) / 14);
+        const hill = (Math.sin(gx * 0.04) * Math.cos(gz * 0.05) * 0.35 + Math.sin(gx * 0.11 + gz * 0.09) * 0.15) * flatten;
+        posAttr.setY(i, hill);
+      }
+      groundGeo.computeVertexNormals();
+
+      const groundMat = new THREE.MeshStandardMaterial({
+        color: 0x0f1f2e,
+        roughness: 0.88,
+        metalness: 0.12
+      });
+      const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+      groundMesh.receiveShadow = true;
+      worldGroup.add(groundMesh);
+
+      // Координатная сетка для ориентира дистанции
+      const gridHelper = new THREE.GridHelper(600, 60, 0x1e3a5f, 0x122238);
+      gridHelper.position.set(150, 0.03, 0);
+      worldGroup.add(gridHelper);
+
+      // Маркеры Пункт A (Старт) и Пункт B (Цель)
+      function createSiteMarker(colorHex, labelText) {
+        const group = new THREE.Group();
+
+        const padGeo = new THREE.CylinderGeometry(2.6, 3.0, 0.35, 32);
+        const padMat = new THREE.MeshStandardMaterial({ color: colorHex, emissive: colorHex, emissiveIntensity: 0.25, roughness: 0.4 });
+        const pad = new THREE.Mesh(padGeo, padMat);
+        pad.position.y = 0.18;
+        group.add(pad);
+
+        const ringGeo = new THREE.RingGeometry(3.4, 4.1, 32);
+        ringGeo.rotateX(-Math.PI / 2);
+        const ringMat = new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide, transparent: true, opacity: 0.75 });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.position.y = 0.06;
+        group.add(ring);
+
+        const beaconGeo = new THREE.ConeGeometry(1.1, 4.2, 16);
+        const beaconMat = new THREE.MeshStandardMaterial({ color: colorHex, emissive: colorHex, emissiveIntensity: 0.45 });
+        const beacon = new THREE.Mesh(beaconGeo, beaconMat);
+        beacon.position.y = 4.5;
+        beacon.rotation.x = Math.PI;
+        group.add(beacon);
+
+        // Текстовая табличка через CanvasTexture
+        const cnv = document.createElement('canvas');
+        cnv.width = 256;
+        cnv.height = 72;
+        const ctx = cnv.getContext('2d');
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.fillRect(0, 0, cnv.width, cnv.height);
+        ctx.strokeStyle = '#' + colorHex.toString(16).padStart(6, '0');
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, cnv.width - 4, cnv.height - 4);
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 26px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(labelText, cnv.width / 2, cnv.height / 2);
+
+        const tex = new THREE.CanvasTexture(cnv);
+        const spriteMat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+        const sprite = new THREE.Sprite(spriteMat);
+        sprite.scale.set(14, 4, 1);
+        sprite.position.y = 9.2;
+        group.add(sprite);
+
+        return group;
+      }
+
+      const markerA = createSiteMarker(0x38bdf8, 'ПУНКТ A (СТАРТ)');
+      markerA.position.set(0, 0, 0);
+      worldGroup.add(markerA);
+
+      const markerB = createSiteMarker(0xf43f5e, 'ПУНКТ B (ЦЕЛЬ)');
+      markerB.position.set(state.targetDistKm, 0, 0);
+      worldGroup.add(markerB);
+
+      // Линия траектории (полная расчётная + пройденный путь)
+      let fullTrajectoryLine = null;
+      let activeTrajectoryLine = null;
+
+      function updateTrajectoryLines(points) {
+        if (fullTrajectoryLine) scene.remove(fullTrajectoryLine);
+        if (activeTrajectoryLine) scene.remove(activeTrajectoryLine);
+
+        const coords = points.map(p => new THREE.Vector3(p.x * WORLD_SCALE_X, Math.max(0.05, p.y * WORLD_SCALE_Y), 0));
+        const fullGeo = new THREE.BufferGeometry().setFromPoints(coords);
+        const fullMat = new THREE.LineBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.42
+        });
+        fullTrajectoryLine = new THREE.Line(fullGeo, fullMat);
+        scene.add(fullTrajectoryLine);
+
+        const activeGeo = new THREE.BufferGeometry();
+        const activeMat = new THREE.LineBasicMaterial({
+          color: 0x34d399,
+          linewidth: 2
+        });
+        activeTrajectoryLine = new THREE.Line(activeGeo, activeMat);
+        scene.add(activeTrajectoryLine);
+      }
+
+      function updateActiveTrajectoryTrail(currentTime) {
+        if (!activeTrajectoryLine || trajectoryPoints.length === 0) return;
+        const trailPts = [];
+        for (let i = 0; i < trajectoryPoints.length; i++) {
+          const p = trajectoryPoints[i];
+          if (p.t <= currentTime) {
+            trailPts.push(new THREE.Vector3(p.x * WORLD_SCALE_X, Math.max(0.06, p.y * WORLD_SCALE_Y), 0));
+          } else {
+            break;
+          }
+        }
+        if (trailPts.length < 2) {
+          trailPts.push(new THREE.Vector3(0, 0.06, 0));
+          trailPts.push(new THREE.Vector3(0.001, 0.06, 0));
+        }
+        activeTrajectoryLine.geometry.dispose();
+        activeTrajectoryLine.geometry = new THREE.BufferGeometry().setFromPoints(trailPts);
+      }
+
+      // =========================================================================
+      // 4. МОДЕЛЬ РАКЕТЫ (ПРОЦЕДУРНАЯ + ЗАГРУЗКА .GLB/.GLTF + ФАКЕЛ ДВИГАТЕЛЯ)
+      // =========================================================================
+      const rocketRoot = new THREE.Group();
+      scene.add(rocketRoot);
+
+      // Внутренний контейнер модели (нос направлен по +Y в локальных координатах модели)
+      const rocketModelContainer = new THREE.Group();
+      rocketRoot.add(rocketModelContainer);
+
+      const proceduralRocketGroup = new THREE.Group();
+      rocketModelContainer.add(proceduralRocketGroup);
+
+      const customModelGroup = new THREE.Group();
+      customModelGroup.visible = false;
+      rocketModelContainer.add(customModelGroup);
+
+      // Факел двигателя (виден на активном участке)
+      const flameGroup = new THREE.Group();
+      const outerFlameGeo = new THREE.ConeGeometry(0.45, 2.4, 16);
+      outerFlameGeo.translate(0, -1.2, 0);
+      const outerFlameMat = new THREE.MeshBasicMaterial({
+        color: 0xf97316,
+        transparent: true,
+        opacity: 0.85
+      });
+      const outerFlameMesh = new THREE.Mesh(outerFlameGeo, outerFlameMat);
+      flameGroup.add(outerFlameMesh);
+
+      const innerFlameGeo = new THREE.ConeGeometry(0.22, 1.4, 12);
+      innerFlameGeo.translate(0, -0.7, 0);
+      const innerFlameMat = new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.95
+      });
+      const innerFlameMesh = new THREE.Mesh(innerFlameGeo, innerFlameMat);
+      flameGroup.add(innerFlameMesh);
+
+      flameGroup.visible = false;
+      rocketModelContainer.add(flameGroup);
+
+      function buildProceduralRocket() {
+        while (proceduralRocketGroup.children.length > 0) {
+          const child = proceduralRocketGroup.children[0];
+          if (child.geometry) child.geometry.dispose();
+          if (child.material) child.material.dispose();
+          proceduralRocketGroup.remove(child);
+        }
+
+        // Визуальный масштаб модели для хорошей читаемости в 3D сцене
+        const visualScale = 0.42;
+        const len = state.length * visualScale;
+        const rad = (state.diameter * 0.5) * visualScale;
+        const span = state.finSpan * visualScale;
+
+        const bodyMat = new THREE.MeshStandardMaterial({
+          color: 0xe2e8f0,
+          metalness: 0.45,
+          roughness: 0.35
+        });
+
+        const noseMat = new THREE.MeshStandardMaterial({
+          color: 0x0284c7,
+          metalness: 0.5,
+          roughness: 0.3
+        });
+
+        const finMat = new THREE.MeshStandardMaterial({
+          color: 0xd97706,
+          metalness: 0.35,
+          roughness: 0.45,
+          side: THREE.DoubleSide
+        });
+
+        const nozzleMat = new THREE.MeshStandardMaterial({
+          color: 0x334155,
+          metalness: 0.7,
+          roughness: 0.4
+        });
+
+        // Основной цилиндрический корпус (занимает ~72% длины)
+        const cylLen = len * 0.72;
+        const noseLen = len * 0.28;
+        const cylGeo = new THREE.CylinderGeometry(rad, rad * 1.04, cylLen, 24);
+        const cylMesh = new THREE.Mesh(cylGeo, bodyMat);
+        cylMesh.position.y = 0;
+        cylMesh.castShadow = true;
+        proceduralRocketGroup.add(cylMesh);
+
+        // Оживальный/конический носовой обтекатель
+        const noseGeo = new THREE.ConeGeometry(rad, noseLen, 24);
+        const noseMesh = new THREE.Mesh(noseGeo, noseMat);
+        noseMesh.position.y = cylLen * 0.5 + noseLen * 0.5;
+        noseMesh.castShadow = true;
+        proceduralRocketGroup.add(noseMesh);
+
+        // Сопло двигателя снизу
+        const nozzleGeo = new THREE.CylinderGeometry(rad * 0.55, rad * 0.75, len * 0.08, 18);
+        const nozzleMesh = new THREE.Mesh(nozzleGeo, nozzleMat);
+        nozzleMesh.position.y = -cylLen * 0.5 - len * 0.03;
+        proceduralRocketGroup.add(nozzleMesh);
+
+        // 4 стабилизатора в хвостовой части с заданным размахом finSpan
+        const finHeight = len * 0.22;
+        const finWidth = Math.max(0.2, (span * 0.5) - rad);
+        const finShape = new THREE.Shape();
+        finShape.moveTo(0, 0);
+        finShape.lineTo(finWidth, -finHeight * 0.65);
+        finShape.lineTo(finWidth, -finHeight);
+        finShape.lineTo(0, -finHeight);
+        finShape.closePath();
+
+        const finExtrudeGeo = new THREE.ExtrudeGeometry(finShape, {
+          depth: Math.max(0.04, rad * 0.12),
+          bevelEnabled: false
+        });
+        finExtrudeGeo.translate(0, 0, -Math.max(0.02, rad * 0.06));
+
+        for (let i = 0; i < 4; i++) {
+          const finPivot = new THREE.Group();
+          finPivot.rotation.y = (Math.PI / 2) * i;
+          const finMesh = new THREE.Mesh(finExtrudeGeo, finMat);
+          finMesh.position.set(rad * 0.95, -cylLen * 0.5 + finHeight, 0);
+          finMesh.castShadow = true;
+          finPivot.add(finMesh);
+          proceduralRocketGroup.add(finPivot);
+        }
+
+        // Позиционируем факел за соплом
+        flameGroup.position.set(0, -cylLen * 0.5 - len * 0.07, 0);
+        const flameScale = Math.max(0.5, state.diameter / 1.65);
+        flameGroup.scale.set(flameScale, flameScale, flameScale);
+      }
+
+      // Загрузка пользовательской модели .glb / .gltf
+      const gltfLoader = new THREE.GLTFLoader();
+      const modelFileInput = document.getElementById('model-file-input');
+
+      modelFileInput.addEventListener('change', (event) => {
+        const file = event.target.files && event.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = function (e) {
+          try {
+            const arrayBuffer = e.target.result;
+            gltfLoader.parse(
+              arrayBuffer,
+              '',
+              (gltf) => {
+                // Очищаем предыдущую кастомную модель
+                while (customModelGroup.children.length > 0) {
+                  customModelGroup.remove(customModelGroup.children[0]);
+                }
+
+                const loadedScene = gltf.scene;
+                loadedScene.traverse((obj) => {
+                  if (obj.isMesh) {
+                    obj.castShadow = true;
+                    obj.receiveShadow = true;
+                  }
+                });
+
+                // Нормализуем масштаб модели по заданной длине ракеты
+                const box = new THREE.Box3().setFromObject(loadedScene);
+                const size = new THREE.Vector3();
+                box.getSize(size);
+                const center = new THREE.Vector3();
+                box.getCenter(center);
+
+                const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+                const targetVisualLength = state.length * 0.42;
+                const scaleFactor = targetVisualLength / maxDim;
+
+                loadedScene.position.sub(center);
+                loadedScene.scale.setScalar(scaleFactor);
+
+                // Поворачиваем так, чтобы длинная ось ориентировалась вдоль +Y (нос вверх)
+                if (size.x > size.y && size.x >= size.z) {
+                  loadedScene.rotation.z = Math.PI / 2;
+                } else if (size.z > size.y && size.z > size.x) {
+                  loadedScene.rotation.x = Math.PI / 2;
+                }
+
+                customModelGroup.add(loadedScene);
+                customModelGroup.visible = true;
+                proceduralRocketGroup.visible = false;
+                state.customModelLoaded = true;
+
+                document.getElementById('model-source-badge').textContent = '3D Модель (.GLB/.GLTF)';
+                document.getElementById('model-filename').textContent = `Загружена модель: ${file.name}`;
+                showToast(`3D-модель «${file.name}» успешно загружена!`);
+              },
+              (err) => {
+                console.error(err);
+                showToast('Ошибка при разборе .glb/.gltf файла. Проверьте формат модели.');
+              }
+            );
+          } catch (err) {
+            console.error(err);
+            showToast('Не удалось прочитать файл 3D-модели.');
+          }
+        };
+        reader.readAsArrayBuffer(file);
+        modelFileInput.value = '';
+      });
+
+      document.getElementById('btn-restore-procedural').addEventListener('click', () => {
+        state.customModelLoaded = false;
+        customModelGroup.visible = false;
+        proceduralRocketGroup.visible = true;
+        document.getElementById('model-source-badge').textContent = 'Процедурная модель';
+        document.getElementById('model-filename').textContent = 'Используется встроенная 3D-модель с корпусом, конусом и стабилизаторами.';
+        showToast('Возвращена базовая процедурная 3D-модель.');
+      });
+
+      // =========================================================================
+      // 5. ОБНОВЛЕНИЕ ПОЗИЦИИ РАКЕТЫ, КАМЕРЫ И ТЕЛЕМЕТРИИ
+      // =========================================================================
+      function samplePointAtTime(t) {
+        if (trajectoryPoints.length === 0) return null;
+        if (t <= 0) return trajectoryPoints[0];
+        if (t >= totalFlightTime) return trajectoryPoints[trajectoryPoints.length - 1];
+
+        for (let i = 0; i < trajectoryPoints.length - 1; i++) {
+          const p0 = trajectoryPoints[i];
+          const p1 = trajectoryPoints[i + 1];
+          if (t >= p0.t && t <= p1.t) {
+            const span = Math.max(1e-6, p1.t - p0.t);
+            const alpha = (t - p0.t) / span;
+            return {
+              t,
+              x: THREE.MathUtils.lerp(p0.x, p1.x, alpha),
+              y: THREE.MathUtils.lerp(p0.y, p1.y, alpha),
+              vx: THREE.MathUtils.lerp(p0.vx, p1.vx, alpha),
+              vy: THREE.MathUtils.lerp(p0.vy, p1.vy, alpha),
+              speed: THREE.MathUtils.lerp(p0.speed, p1.speed, alpha),
+              mass: THREE.MathUtils.lerp(p0.mass, p1.mass, alpha),
+              rho: THREE.MathUtils.lerp(p0.rho, p1.rho, alpha),
+              dragForce: THREE.MathUtils.lerp(p0.dragForce, p1.dragForce, alpha),
+              gravForce: THREE.MathUtils.lerp(p0.gravForce, p1.gravForce, alpha),
+              activeBurn: p0.activeBurn && t < state.burnTime,
+              noseAngleRad: THREE.MathUtils.lerp(p0.noseAngleRad, p1.noseAngleRad, alpha)
+            };
+          }
+        }
+        return trajectoryPoints[trajectoryPoints.length - 1];
+      }
+
+      function applyRocketPoseAndTelemetry(t) {
+        const pt = samplePointAtTime(t);
+        if (!pt) return;
+
+        const worldX = pt.x * WORLD_SCALE_X;
+        const worldY = Math.max(0, pt.y * WORLD_SCALE_Y);
+
+        rocketRoot.position.set(worldX, worldY, 0);
+
+        // В локальной системе rocketModelContainer нос ракеты направлен по +Y.
+        // При noseAngleRad = 90° (π/2, вертикально вверх) поворот вокруг Z должен быть 0.
+        // При noseAngleRad = 0° (горизонтально вправо по +X) поворот вокруг Z должен быть -π/2.
+        rocketModelContainer.rotation.z = pt.noseAngleRad - Math.PI / 2;
+
+        // Факел двигателя на активном участке
+        flameGroup.visible = pt.activeBurn && state.simTime > 0 && state.simTime < totalFlightTime;
+        if (flameGroup.visible) {
+          const flicker = 0.85 + Math.random() * 0.35;
+          flameGroup.scale.y = flicker * Math.max(0.7, state.diameter / 1.65);
+        }
+
+        updateActiveTrajectoryTrail(t);
+
+        // Обновление телеметрии в UI
+        document.getElementById('tel-dist').textContent = `${(pt.x / 1000).toFixed(2)} км`;
+        document.getElementById('tel-alt').textContent = `${(pt.y / 1000).toFixed(2)} км`;
+        document.getElementById('tel-speed').textContent = `${Math.round(pt.speed)} м/с`;
+        document.getElementById('tel-mass').textContent = `${(pt.mass / 1000).toFixed(2)} т`;
+        document.getElementById('tel-time').textContent = `${pt.t.toFixed(1)} с`;
+        document.getElementById('tel-rho').textContent = `${pt.rho.toFixed(3)} кг/м³`;
+        document.getElementById('tel-drag').textContent = `${(pt.dragForce / 1000).toFixed(1)} кН`;
+        document.getElementById('tel-grav').textContent = `${(pt.gravForce / 1000).toFixed(1)} кН`;
+
+        const progress = totalFlightTime > 0 ? Math.min(100, Math.max(0, (t / totalFlightTime) * 100)) : 0;
+        document.getElementById('progress-bar').style.width = `${progress.toFixed(1)}%`;
+
+        const badge = document.getElementById('phase-badge');
+        if (t <= 0.01) {
+          badge.textContent = 'Готов к пуску';
+          badge.className = 'text-[11px] px-2 py-0.5 rounded-full font-semibold bg-slate-800 text-sky-300 border border-slate-700';
+        } else if (pt.activeBurn) {
+          badge.textContent = 'Активный участок (разгон)';
+          badge.className = 'text-[11px] px-2 py-0.5 rounded-full font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40';
+        } else if (t < totalFlightTime - 0.05) {
+          badge.textContent = 'Баллистический полёт';
+          badge.className = 'text-[11px] px-2 py-0.5 rounded-full font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+        } else {
+          badge.textContent = 'Достижение земли';
+          badge.className = 'text-[11px] px-2 py-0.5 rounded-full font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/40';
+        }
+
+        // Режим слежения камеры за ракетой
+        if (state.cameraMode === 'follow') {
+          const targetPos = new THREE.Vector3(worldX, worldY + 4, 0);
+          controls.target.lerp(targetPos, 0.12);
+          const desiredCamPos = new THREE.Vector3(worldX - 18, worldY + 14, 34);
+          camera.position.lerp(desiredCamPos, 0.08);
+        }
+      }
+
+      // =========================================================================
+      // 6. СВЯЗКА С ИНТЕРФЕЙСОМ И ПЕРЕСЧЁТ ТРАЕКТОРИИ
+      // =========================================================================
+      function recalculateAndUpdateScene(resetPlayhead = true) {
+        buildProceduralRocket();
+        markerB.position.set(state.targetDistKm, 0, 0);
+
+        const sim = simulateTrajectory(state, 0.3, 1800);
+        trajectoryPoints = sim.points;
+        totalFlightTime = sim.totalTime;
+        maxRangeMeters = sim.rangeMeters;
+        maxAltitudeMeters = sim.apogeeMeters;
+
+        updateTrajectoryLines(trajectoryPoints);
+
+        // Обновляем сводку прогноза
+        document.getElementById('pred-range').textContent = `${(maxRangeMeters / 1000).toFixed(1)} км`;
+        document.getElementById('pred-apogee').textContent = `${(maxAltitudeMeters / 1000).toFixed(1)} км`;
+        document.getElementById('pred-time').textContent = `${totalFlightTime.toFixed(1)} с (${(totalFlightTime / 60).toFixed(1)} мин)`;
+        document.getElementById('tel-summary').textContent = `Факт: ${(maxRangeMeters / 1000).toFixed(1)} км / Цель B: ${state.targetDistKm} км`;
+
+        if (resetPlayhead) {
+          state.simTime = 0;
+          state.isPlaying = false;
+          updatePlayButtonUI();
+        } else if (state.simTime > totalFlightTime) {
+          state.simTime = totalFlightTime;
+        }
+
+        applyRocketPoseAndTelemetry(state.simTime);
+
+        if (state.cameraMode === 'overview' && resetPlayhead) {
+          const spanX = Math.max(80, Math.max(maxRangeMeters / 1000, state.targetDistKm));
+          const spanY = Math.max(40, maxAltitudeMeters / 1000);
+          controls.target.set(spanX * 0.45, spanY * 0.35, 0);
+          camera.position.set(spanX * 0.45, Math.max(45, spanY * 0.9), Math.max(110, spanX * 0.65));
+        }
+      }
+
+      function bindInputs() {
+        const map = [
+          { id: 'inp-length', valId: 'val-length', key: 'length', fmt: v => `${Number(v).toFixed(1)} м` },
+          { id: 'inp-diameter', valId: 'val-diameter', key: 'diameter', fmt: v => `${Number(v).toFixed(2)} м` },
+          { id: 'inp-fin-span', valId: 'val-fin-span', key: 'finSpan', fmt: v => `${Number(v).toFixed(2)} м` },
+          { id: 'inp-mass0', valId: 'val-mass0', key: 'mass0', mul: 1000, fmt: v => `${Number(v).toFixed(2)} т` },
+          { id: 'inp-mass-dry', valId: 'val-mass-dry', key: 'massDry', mul: 1000, fmt: v => `${Number(v).toFixed(2)} т` },
+          { id: 'inp-burn-time', valId: 'val-burn-time', key: 'burnTime', fmt: v => `${Number(v).toFixed(1)} с` },
+          { id: 'inp-thrust', valId: 'val-thrust', key: 'thrust', mul: 1000, fmt: v => `${Math.round(Number(v))} кН` },
+          { id: 'inp-target-dist', valId: 'val-target-dist', key: 'targetDistKm', fmt: v => `${Math.round(Number(v))} км` },
+          { id: 'inp-pitch', valId: 'val-pitch', key: 'pitchDeg', fmt: v => `${Number(v).toFixed(1)}°` },
+          { id: 'inp-cd', valId: 'val-cd', key: 'cd', fmt: v => `${Number(v).toFixed(2)}` },
+          { id: 'inp-scale-h', valId: 'val-scale-h', key: 'scaleHeight', mul: 1000, fmt: v => `${Number(v).toFixed(1)} км` }
+        ];
+
+        map.forEach(item => {
+          const el = document.getElementById(item.id);
+          const valEl = document.getElementById(item.valId);
+          if (!el || !valEl) return;
+
+          valEl.textContent = item.fmt(el.value);
+
+          el.addEventListener('input', () => {
+            const rawNum = parseFloat(el.value);
+            valEl.textContent = item.fmt(rawNum);
+            state[item.key] = item.mul ? rawNum * item.mul : rawNum;
+
+            // Гарантируем, что сухая масса не превышает стартовую
+            if (state.massDry >= state.mass0 - 500) {
+              state.massDry = Math.max(1000, state.mass0 - 1500);
+              const dryInp = document.getElementById('inp-mass-dry');
+              const dryVal = document.getElementById('val-mass-dry');
+              if (dryInp && dryVal) {
+                dryInp.value = String((state.massDry / 1000).toFixed(1));
+                dryVal.textContent = `${(state.massDry / 1000).toFixed(2)} т`;
+              }
+            }
+
+            recalculateAndUpdateScene(true);
+          });
+        });
+      }
+
+      // Кнопки управления воспроизведением и камерой
+      function updatePlayButtonUI() {
+        const icon = document.getElementById('play-icon');
+        const label = document.getElementById('play-label');
+        if (state.isPlaying) {
+          icon.textContent = '⏸';
+          label.textContent = 'Пауза';
+        } else {
+          icon.textContent = '▶';
+          label.textContent = 'Пуск';
+        }
+      }
+
+      document.getElementById('btn-play-pause').addEventListener('click', () => {
+        if (!state.isPlaying && state.simTime >= totalFlightTime - 0.01) {
+          state.simTime = 0;
+        }
+        state.isPlaying = !state.isPlaying;
+        updatePlayButtonUI();
+      });
+
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        state.isPlaying = false;
+        state.simTime = 0;
+        updatePlayButtonUI();
+        applyRocketPoseAndTelemetry(0);
+      });
+
+      document.getElementById('btn-cam-overview').addEventListener('click', () => {
+        state.cameraMode = 'overview';
+        document.getElementById('btn-cam-overview').className = 'px-3 py-2 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-400/50 font-medium text-xs sm:text-sm transition';
+        document.getElementById('btn-cam-follow').className = 'px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-medium text-xs sm:text-sm transition';
+        const spanX = Math.max(80, Math.max(maxRangeMeters / 1000, state.targetDistKm));
+        const spanY = Math.max(40, maxAltitudeMeters / 1000);
+        controls.target.set(spanX * 0.45, spanY * 0.35, 0);
+        camera.position.set(spanX * 0.45, Math.max(45, spanY * 0.9), Math.max(110, spanX * 0.65));
+      });
+
+      document.getElementById('btn-cam-follow').addEventListener('click', () => {
+        state.cameraMode = 'follow';
+        document.getElementById('btn-cam-follow').className = 'px-3 py-2 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-400/50 font-medium text-xs sm:text-sm transition';
+        document.getElementById('btn-cam-overview').className = 'px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-medium text-xs sm:text-sm transition';
+      });
+
+      document.querySelectorAll('.speed-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const spd = Number(btn.getAttribute('data-speed'));
+          state.playbackSpeed = spd;
+          document.querySelectorAll('.speed-btn').forEach(b => {
+            b.className = 'speed-btn px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition';
+          });
+          btn.className = 'speed-btn px-2.5 py-1.5 rounded-lg bg-sky-500/25 text-sky-300 border border-sky-400/40 font-semibold transition';
+        });
+      });
+
+      document.getElementById('btn-auto-tune').addEventListener('click', autoTuneThrustToTarget);
+
+      // Переключение панели на мобильных устройствах
+      const controlsPanel = document.getElementById('controls-panel');
+      const togglePanelBtn = document.getElementById('btn-toggle-panel');
+      let mobilePanelVisible = true;
+      togglePanelBtn.addEventListener('click', () => {
+        mobilePanelVisible = !mobilePanelVisible;
+        controlsPanel.style.display = mobilePanelVisible ? 'flex' : 'none';
+      });
+
+      // Уведомления
+      let toastTimer = null;
+      function showToast(message) {
+        const box = document.getElementById('toast-box');
+        if (!box) return;
+        box.textContent = message;
+        box.classList.remove('hidden');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          box.classList.add('hidden');
+        }, 3200);
+      }
+
+      // Ресайз окна
+      window.addEventListener('resize', () => {
+        const w = Math.max(1, container.clientWidth);
+        const h = Math.max(1, container.clientHeight);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      });
+
+      // =========================================================================
+      // 7. ГЛАВНЫЙ ЦИКЛ АНИМАЦИИ
+      // =========================================================================
+      let lastFrameTime = performance.now();
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const realDt = Math.min(0.1, Math.max(0, (now - lastFrameTime) / 1000));
+        lastFrameTime = now;
+
+        if (state.isPlaying && totalFlightTime > 0) {
+          state.simTime += realDt * state.playbackSpeed;
+          if (state.simTime >= totalFlightTime) {
+            state.simTime = totalFlightTime;
+            state.isPlaying = false;
+            updatePlayButtonUI();
+          }
+          applyRocketPoseAndTelemetry(state.simTime);
+        }
+
+        controls.update();
+        renderer.render(scene, camera);
+      }
+
+      window.addEventListener('load', () => {
+        bindInputs();
+        recalculateAndUpdateScene(true);
+        requestAnimationFrame(animate);
+      });
+    })();
+  </script>
+</body>
+</html>
